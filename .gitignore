@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.workbench/
+
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+frontend/src-tauri/target/
+frontend/src-tauri/binaries/vision-workbench-api-*
+
+./data
+./history
+./log
+./results
