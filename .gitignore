@@ -1,15 +1,76 @@
+# Python
 __pycache__/
 *.py[cod]
+*.egg-info/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
 .workbench/
 
-frontend/node_modules/
-frontend/dist/
-frontend/*.tsbuildinfo
-frontend/src-tauri/target/
-frontend/src-tauri/binaries/vision-workbench-api-*
+# Frontend / Tauri build artifacts
+node_modules/
+dist/
+*.tsbuildinfo
+src-tauri/target/
+src-tauri/binaries/vision-workbench-api-*
 
-./data
-./history
-./log
-./results
+# IDE and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Dataset configurations and local datasets.
+# Keep only data/demo.yaml as a sanitized structure example.
+/data/*
+!/data/demo.yaml
+/datasets/
+**/data.yaml
+**/dataset.yaml
+
+# Training, validation and inference outputs
+/runs/
+/results/
+/outputs/
+/output/
+/artifacts/
+
+# Runtime logs and command history.
+# Keep only history/demo.txt as a sanitized structure example.
+/log/
+/logs/
+/history/*
+!/history/demo.txt
+*.log
+
+# Generated dataset derivatives
+/augment/
+/augmented/
+/exports/
+/splits/
+
+# Model weights and exported runtimes
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.engine
+*.tflite
+*.mlpackage
+*.safetensors
+
+# Temporary and partial files
+*.tmp
+*.temp
+*.part
+*.swp
+*~
