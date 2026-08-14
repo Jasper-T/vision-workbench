@@ -7,6 +7,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE_SCRIPT = ROOT / "scripts" / "release.sh"
+RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 
 
 def run_release(*args: str) -> subprocess.CompletedProcess[str]:
@@ -39,3 +40,9 @@ def test_release_tag_requires_stable_semver(tag: str) -> None:
     result = run_release("check", tag)
     assert result.returncode != 0
     assert "vMAJOR.MINOR.PATCH" in result.stderr
+
+
+def test_missing_draft_release_is_detected_by_api_exit_status() -> None:
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    assert 'if release_id="$(gh api ' in workflow
+    assert "--jq .id 2>/dev/null || true" not in workflow

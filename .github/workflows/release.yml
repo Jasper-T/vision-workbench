@@ -46,20 +46,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" --jq .id 2>/dev/null || true)"
-          if [[ -z "$release_id" ]]; then
+          if release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" --jq .id 2>/dev/null)"; then
+            is_draft="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}" --jq .draft)"
+            if [[ "$is_draft" != "true" ]]; then
+              echo "Release ${GITHUB_REF_NAME} 已公开，拒绝覆盖。" >&2
+              exit 1
+            fi
+          else
             gh release create "$GITHUB_REF_NAME" \
               --verify-tag \
               --draft \
               --title "Vision Workbench ${GITHUB_REF_NAME}" \
               --notes-file release-notes.md
             release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" --jq .id)"
-          else
-            is_draft="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}" --jq .draft)"
-            if [[ "$is_draft" != "true" ]]; then
-              echo "Release ${GITHUB_REF_NAME} 已公开，拒绝覆盖。" >&2
-              exit 1
-            fi
           fi
           echo "release_id=${release_id}" >> "$GITHUB_OUTPUT"
 
