@@ -1,0 +1,38 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: deploy/backend.Dockerfile
+    image: ${VISION_WORKBENCH_BACKEND_IMAGE:-vision-workbench-backend:local}
+    ports:
+      - "${VISION_WORKBENCH_BACKEND_BIND:-127.0.0.1}:${VISION_WORKBENCH_BACKEND_PORT:-8765}:8765"
+    environment:
+      VISION_WORKBENCH_HOST: 0.0.0.0
+      VISION_WORKBENCH_HOME: /data
+      VISION_WORKBENCH_DATA_ROOT: /datasets
+      VISION_WORKBENCH_API_TOKEN: ${VISION_WORKBENCH_API_TOKEN:?set VISION_WORKBENCH_API_TOKEN}
+      VISION_WORKBENCH_CORS_ORIGINS: ${VISION_WORKBENCH_CORS_ORIGINS:-http://127.0.0.1:8080}
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      - ${VISION_WORKBENCH_STATE_DIR:-vision-workbench-data}:/data
+      - ${VISION_WORKBENCH_DATA_DIR:?set VISION_WORKBENCH_DATA_DIR}:/datasets:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: deploy/frontend.Dockerfile
+    image: ${VISION_WORKBENCH_FRONTEND_IMAGE:-vision-workbench-frontend:local}
+    ports:
+      - "${VISION_WORKBENCH_FRONTEND_BIND:-127.0.0.1}:${VISION_WORKBENCH_FRONTEND_PORT:-8080}:8080"
+    restart: unless-stopped
+
+volumes:
+  vision-workbench-data:

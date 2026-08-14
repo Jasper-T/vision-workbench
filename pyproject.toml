@@ -1,0 +1,70 @@
+[project]
+name = "vision-workbench"
+version = "0.1.0"
+description = "Cross-platform desktop and Web workbench for object-detection dataset creation and augmentation."
+requires-python = ">=3.11"
+dependencies = [
+  "dsetkit @ git+https://github.com/Jasper-T/dsetkit.git@fd1320f25845d308823e6749d30f8821cd8e3fae",
+  "fastapi>=0.115",
+  "pydantic>=2.10",
+  "pydantic-settings>=2.7",
+  "pyyaml>=6.0",
+  "uvicorn[standard]>=0.34",
+]
+
+[project.urls]
+Homepage = "https://github.com/Jasper-T/vision-workbench"
+Repository = "https://github.com/Jasper-T/vision-workbench.git"
+Issues = "https://github.com/Jasper-T/vision-workbench/issues"
+Changelog = "https://github.com/Jasper-T/vision-workbench/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+ml = [
+  "opencv-python>=4.10",
+  "torch==2.8.0",
+  "torchvision==0.23.0",
+  "ultralytics>=8.3",
+]
+test = [
+  "httpx>=0.28",
+  "pytest>=8.3",
+  "ruff>=0.12",
+]
+
+[project.scripts]
+vision-workbench-api = "vision_workbench.main:run"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["backend/vision_workbench"]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu129", extra = "ml" }
+torchvision = { index = "pytorch-cu129", extra = "ml" }
+
+[[tool.uv.index]]
+name = "pytorch-cu129"
+url = "https://download.pytorch.org/whl/cu129"
+explicit = true
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true

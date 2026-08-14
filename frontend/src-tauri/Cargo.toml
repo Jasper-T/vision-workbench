@@ -1,0 +1,16 @@
+[package]
+name = "vision-workbench"
+version = "0.1.0"
+description = "Cross-platform dataset workbench powered by dsetkit"
+authors = ["Vision Workbench Contributors"]
+edition = "2021"
+
+[lib]
+name = "vision_workbench_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

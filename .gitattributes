@@ -1,0 +1,16 @@
+* text=auto
+
+# Keep executable and build configuration files portable across checkout hosts.
+*.sh text eol=lf
+*.py text eol=lf
+*.rs text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.Dockerfile text eol=lf
+Dockerfile text eol=lf
+
+# Generated application artwork and bundles are binary.
+*.icns binary
+*.ico binary
+*.png binary

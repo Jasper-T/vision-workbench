@@ -7,21 +7,36 @@ __pycache__/
 .ruff_cache/
 .coverage
 htmlcov/
+coverage.xml
+junit.xml
 .venv/
 venv/
+.tox/
+.nox/
+.ipynb_checkpoints/
+
+# Local Python utilities are intentionally not part of the product source.
+/python/
+/train.sh
+/replace_names.sh
 
 # Local configuration and secrets
 .env
 .env.*
 !.env.example
+!.env.deploy.example
 .workbench/
+compose.override.yaml
 
 # Frontend / Tauri build artifacts
 node_modules/
 dist/
 *.tsbuildinfo
-src-tauri/target/
-src-tauri/binaries/vision-workbench-api-*
+**/src-tauri/target/
+**/src-tauri/gen/schemas/
+**/src-tauri/binaries/
+playwright-report/
+test-results/
 
 # IDE and operating-system files
 .vscode/
@@ -29,27 +44,25 @@ src-tauri/binaries/vision-workbench-api-*
 .DS_Store
 Thumbs.db
 
-# Dataset configurations and local datasets.
-# Keep only data/demo.yaml as a sanitized structure example.
-/data/*
-!/data/demo.yaml
+# Legacy/local dataset directories. Runtime datasets are configured through
+# VISION_WORKBENCH_DATA_ROOT and must never live in the source repository.
+/data/
 /datasets/
 **/data.yaml
 **/dataset.yaml
 
 # Training, validation and inference outputs
 /runs/
+/result/
 /results/
 /outputs/
 /output/
 /artifacts/
 
-# Runtime logs and command history.
-# Keep only history/demo.txt as a sanitized structure example.
+# Runtime logs and command history
 /log/
 /logs/
-/history/*
-!/history/demo.txt
+/history/
 *.log
 
 # Generated dataset derivatives
@@ -67,6 +80,9 @@ Thumbs.db
 *.tflite
 *.mlpackage
 *.safetensors
+*.db
+*.sqlite
+*.sqlite3
 
 # Temporary and partial files
 *.tmp
@@ -74,3 +90,4 @@ Thumbs.db
 *.part
 *.swp
 *~
+/release-artifacts/
