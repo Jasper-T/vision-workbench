@@ -46,7 +46,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" --jq .id 2>/dev/null)"; then
+          find_release_id() {
+            gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate \
+              --jq ".[] | select(.tag_name == \"${GITHUB_REF_NAME}\") | .id" | head -n 1
+          }
+          release_id="$(find_release_id)"
+          if [[ -n "$release_id" ]]; then
             is_draft="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}" --jq .draft)"
             if [[ "$is_draft" != "true" ]]; then
               echo "Release ${GITHUB_REF_NAME} 已公开，拒绝覆盖。" >&2
@@ -58,7 +63,11 @@ jobs:
               --draft \
               --title "Vision Workbench ${GITHUB_REF_NAME}" \
               --notes-file release-notes.md
-            release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" --jq .id)"
+            release_id="$(find_release_id)"
+            if [[ -z "$release_id" ]]; then
+              echo "无法读取刚创建的草稿 Release。" >&2
+              exit 1
+            fi
           fi
           echo "release_id=${release_id}" >> "$GITHUB_OUTPUT"
 

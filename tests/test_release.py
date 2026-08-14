@@ -42,7 +42,8 @@ def test_release_tag_requires_stable_semver(tag: str) -> None:
     assert "vMAJOR.MINOR.PATCH" in result.stderr
 
 
-def test_missing_draft_release_is_detected_by_api_exit_status() -> None:
+def test_draft_release_is_found_from_release_list() -> None:
     workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
-    assert 'if release_id="$(gh api ' in workflow
-    assert "--jq .id 2>/dev/null || true" not in workflow
+    assert 'gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate' in workflow
+    assert 'select(.tag_name == \\"${GITHUB_REF_NAME}\\")' in workflow
+    assert "/releases/tags/" not in workflow
