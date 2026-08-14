@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -47,3 +48,12 @@ def test_draft_release_is_found_from_release_list() -> None:
     assert 'gh api "repos/${GITHUB_REPOSITORY}/releases" --paginate' in workflow
     assert 'select(.tag_name == \\"${GITHUB_REF_NAME}\\")' in workflow
     assert "/releases/tags/" not in workflow
+
+
+def test_tauri_bundle_declares_square_linux_icon() -> None:
+    config_path = ROOT / "frontend" / "src-tauri" / "tauri.conf.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    icons = config["bundle"]["icon"]
+    assert "icons/128x128.png" in icons
+    for icon in icons:
+        assert (config_path.parent / icon).is_file()
