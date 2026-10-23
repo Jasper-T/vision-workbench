@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..common import utc_now
 
@@ -28,18 +28,58 @@ class ResourceRequest(BaseModel):
 
 
 class TrainingTaskCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str
-    combination_revision_id: str
+    logical_revision_ids: list[str] = Field(min_length=1)
     model_id: str
     parameters: dict[str, Any] = Field(default_factory=dict)
     resource_request: ResourceRequest = Field(default_factory=ResourceRequest)
 
-    @field_validator("name", "combination_revision_id", "model_id")
+    @field_validator("name", "model_id")
     @classmethod
     def value_is_not_blank(cls, value: str) -> str:
         if not value.strip():
             raise ValueError("字段不能为空")
         return value.strip()
+
+    @field_validator("logical_revision_ids")
+    @classmethod
+    def versions_are_unique(cls, values: list[str]) -> list[str]:
+        normalized = [value.strip() for value in values]
+        if any(not value for value in normalized) or len(normalized) != len(set(normalized)):
+            raise ValueError("虚拟数据集版本不能为空或重复")
+        return normalized
+
+
+class TrainingDatasetSource(BaseModel):
+    logical_dataset_id: str
+    name: str
+    version: str
+    revision_id: str
+    revision_number: int
+    snapshot_ids: list[str]
+
+
+class TrainingParameterValues(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    epochs: int | None = Field(default=None, gt=0, strict=True)
+    batch: int | None = Field(default=None, ge=-1, strict=True)
+    imgsz: int | None = Field(default=None, ge=32, strict=True)
+    workers: int | None = Field(default=None, ge=0, strict=True)
+    seed: int | None = Field(default=None, strict=True)
+    lr0: float | None = Field(default=None, gt=0)
+    fliplr: float | None = Field(default=None, ge=0, le=1)
+    flipud: float | None = Field(default=None, ge=0, le=1)
+    mosaic: float | None = Field(default=None, ge=0, le=1)
+
+    @field_validator("batch")
+    @classmethod
+    def batch_is_not_zero(cls, value):
+        if value == 0:
+            raise ValueError("batch 不能为 0")
+        return value
 
 
 TaskStatus = Literal[
@@ -66,8 +106,11 @@ class TrainingTaskRecord(BaseModel):
     name: str
     folder_name: str
     status: TaskStatus = "queued"
-    combination_id: str
-    combination_revision_id: str
+    logical_dataset_ids: list[str]
+    logical_revision_ids: list[str]
+    data_sources: list[TrainingDatasetSource]
+    classes: list[str]
+    input_counts: dict[str, int]
     dataset_ids: list[str]
     model_id: str
     parameters: dict[str, Any] = Field(default_factory=dict)

@@ -1,10 +1,11 @@
 [project]
 name = "vision-workbench"
-version = "0.1.0"
-description = "Cross-platform desktop and Web workbench for object-detection dataset creation and augmentation."
+version = "0.2.0"
+description = "Cross-platform desktop and Web workbench for object-detection dataset management and processing."
 requires-python = ">=3.11"
 dependencies = [
-  "dsetkit @ git+https://github.com/Jasper-T/dsetkit.git@fd1320f25845d308823e6749d30f8821cd8e3fae",
+  # dsetkit 0.6.1: immutable collection profiles and resumed source checks.
+  "dsetkit @ git+https://github.com/Jasper-T/dsetkit.git@93c0f1704b0a5f34b9bf1ae11c96ec42ac82b5c2",
   "fastapi>=0.115",
   "pydantic>=2.10",
   "pydantic-settings>=2.7",

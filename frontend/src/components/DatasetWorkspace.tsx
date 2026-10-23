@@ -13,6 +13,11 @@ interface DatasetWorkspaceProps {
   selectedId: string;
   onSelect: (id: string) => void;
   onImport: () => void;
+  onEdit: (dataset: DatasetSummary) => void;
+  onRefresh: (dataset: DatasetSummary) => void;
+  onCheckImages: (dataset: DatasetSummary) => void;
+  onDelete: (dataset: DatasetSummary) => void;
+  busy: boolean;
   onOperation: (operation: OperationKind) => void;
   onOpenJobs: () => void;
   onSettings: () => void;
@@ -45,26 +50,26 @@ export function DatasetWorkspace(props: DatasetWorkspaceProps) {
     }
   }
 
-  if (!dataset) return null;
-
   return (
     <main className="workspace-page">
       <header className="workspace-header">
         <h1>数据集工作台</h1>
         <div className="workspace-header-actions">
           <label className="dataset-selector">
-            <select value={dataset.id} onChange={(event) => props.onSelect(event.target.value)}>
-              {props.datasets.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
+            <select value={dataset?.id ?? ""} onChange={(event) => props.onSelect(event.target.value)}>
+              {props.datasets.map((item) => <option value={item.id} key={item.id}>{item.name} · {item.version}</option>)}
             </select>
           </label>
-          <button className="primary-button import-button" onClick={props.onImport} type="button"><Import size={17} />选择数据集</button>
+          <button className="primary-button import-button" onClick={props.onImport} type="button"><Import size={17} />新建数据集</button>
           <button className="icon-button large-icon-button settings-button" onClick={props.onSettings} aria-label="打开设置" title="设置" type="button"><Settings size={19} /></button>
         </div>
       </header>
       <div className="workspace-grid">
-        <DatasetBrowser datasets={props.datasets} selectedId={dataset.id} onSelect={props.onSelect} onImport={props.onImport} />
-        <PreviewCanvas sample={sample} total={dataset.image_count} zoom={zoom} onZoom={setZoom} onPrevious={() => moveSample(-1)} onNext={() => moveSample(1)} />
-        <DatasetInspector dataset={dataset} onOperation={props.onOperation} />
+        <DatasetBrowser datasets={props.datasets} selectedId={dataset?.id ?? ""} onSelect={props.onSelect} onImport={props.onImport} />
+        <PreviewCanvas sample={sample} total={dataset?.image_count ?? 0} zoom={zoom} onZoom={setZoom} onPrevious={() => moveSample(-1)} onNext={() => moveSample(1)} />
+        {dataset ? <DatasetInspector dataset={dataset} onOperation={props.onOperation} busy={props.busy}
+          onEdit={() => props.onEdit(dataset)} onRefresh={() => props.onRefresh(dataset)} onCheckImages={() => props.onCheckImages(dataset)} onDelete={() => props.onDelete(dataset)}
+        /> : <aside className="panel-frame empty-record"><h2>尚无数据集</h2><p>新建记录并选择后端挂载目录。</p></aside>}
       </div>
       <section className="recent-jobs panel-frame">
         <div className="section-heading"><h2>最近任务</h2><button className="text-action" onClick={props.onOpenJobs} type="button">查看全部</button></div>

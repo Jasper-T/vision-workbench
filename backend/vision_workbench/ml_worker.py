@@ -7,27 +7,11 @@ from pathlib import Path
 from .config import get_settings
 from .domain.training.models import TrainingTaskRecord
 from .infrastructure.filesystem.workspace import read_json
+from .infrastructure.model_files import resolve_model as resolve_model_file
 
 
 def resolve_model(model_id: str) -> str:
-    settings = get_settings()
-    for metadata in (settings.home / "models").glob("*/versions/*.json"):
-        try:
-            version = read_json(metadata)
-        except (OSError, ValueError):
-            continue
-        if isinstance(version, dict) and version.get("id") == model_id:
-            weight = Path(str(version.get("weight_path", ""))).resolve()
-            if weight.is_file():
-                return str(weight)
-            raise FileNotFoundError(f"模型版本权重不存在：{model_id}")
-    value = Path(model_id)
-    if value.is_absolute() or ".." in value.parts:
-        raise ValueError("模型必须通过后端模型根目录中的相对路径选择")
-    candidate = (settings.model_root / value).resolve()
-    if not candidate.is_relative_to(settings.model_root.resolve()) or not candidate.is_file():
-        raise FileNotFoundError(f"模型文件不存在：{model_id}")
-    return str(candidate)
+    return resolve_model_file(get_settings(), model_id)
 
 
 def train(task_dir: Path) -> None:

@@ -47,19 +47,14 @@ def configured_client(tmp_path: Path) -> tuple[TestClient, object, Path]:
     return TestClient(app), services, data_root
 
 
-def create_combination_revision(client: TestClient, sources: list[dict], name: str = "logical") -> tuple[dict, dict]:
-    combination_response = client.post(
-        "/api/v2/dataset-combinations",
-        json={"name": name, "display_name": f"{name} display"},
+def create_logical_revision(client: TestClient, sources: list[dict], name: str = "logical") -> tuple[dict, dict]:
+    response = client.post(
+        "/api/v2/logical-datasets",
+        json={"name": name, "sources": sources, "mode": "from_splits", "description": "test revision"},
     )
-    assert combination_response.status_code == 200, combination_response.text
-    combination = combination_response.json()
-    revision_response = client.post(
-        f"/api/v2/dataset-combinations/{combination['id']}/revisions",
-        json={"sources": sources, "description": "test revision"},
-    )
-    assert revision_response.status_code == 200, revision_response.text
-    return combination, revision_response.json()
+    assert response.status_code == 200, response.text
+    view = response.json()
+    return view["dataset"], view["revision"]
 
 
 def test_v2_detects_and_registers_unannotated_image_directory(tmp_path: Path) -> None:
@@ -108,7 +103,7 @@ def test_v2_split_history_and_task_local_data_yaml(tmp_path: Path) -> None:
             )
             assert split.status_code == 200, split.text
             splits.append(split.json())
-            split_dir = runtime.settings.home / "datasets" / registered.json()["id"] / "splits" / split.json()["id"]
+            split_dir = runtime.settings.home / "logical-splits" / registered.json()["id"] / split.json()["id"]
             assert not (split_dir / "data.yaml").exists()
             assert all(Path(value).is_absolute() for value in (split_dir / "train.txt").read_text().splitlines())
 
@@ -120,32 +115,31 @@ def test_v2_split_history_and_task_local_data_yaml(tmp_path: Path) -> None:
             }
             for dataset, split in zip(datasets, splits)
         ]
-        combination, revision = create_combination_revision(client, sources, "combined")
-        revision_dir = runtime.settings.home / "combinations" / combination["id"] / "revisions" / revision["id"]
-        assert (revision_dir / "revision.json").is_file()
-        assert (revision_dir / "members" / "train.txt").is_file()
-        assert (revision_dir / "adapters" / "ultralytics" / "data.yaml").is_file()
+        logical_dataset, revision = create_logical_revision(client, sources, "combined")
+        revision_dir = runtime.settings.home / "logical-datasets" / logical_dataset["id"] / "revisions" / revision["id"]
+        assert (runtime.settings.home / "workbench.sqlite3").is_file()
+        assert (revision_dir / "train.txt").is_file()
+        assert not (revision_dir / "data.yaml").exists()
         assert revision["counts"] == {"train": 16, "val": 4, "test": 0}
         protected = client.delete(f"/api/v2/datasets/{datasets[0]['id']}")
         assert protected.status_code == 409
 
         members = client.get(
-            f"/api/v2/dataset-combinations/{combination['id']}/revisions/{revision['id']}/members/train"
+            f"/api/v2/logical-datasets/{logical_dataset['id']}/revisions/{revision['id']}/members/train"
         )
         assert members.status_code == 200
         assert len(members.text.splitlines()) == 16
         adapter_yaml = client.get(
-            f"/api/v2/dataset-combinations/{combination['id']}/revisions/{revision['id']}/data.yaml"
+            f"/api/v2/logical-datasets/{logical_dataset['id']}/revisions/{revision['id']}/data.yaml"
         )
-        assert adapter_yaml.status_code == 200
-        assert yaml.safe_load(adapter_yaml.text)["names"] == {0: "object"}
+        assert adapter_yaml.status_code == 404
 
         created = client.post(
             "/api/v2/training/tasks",
             json={
                 "name": "combined baseline",
                 "model_id": "yolo11n",
-                "combination_revision_id": revision["id"],
+                "logical_revision_ids": [revision["id"]],
                 "parameters": {"epochs": 10, "mosaic": 1.0},
                 "resource_request": {"allocation": "auto", "gpu_count": 1},
             },
@@ -154,10 +148,10 @@ def test_v2_split_history_and_task_local_data_yaml(tmp_path: Path) -> None:
         task = created.json()
         task_dir = runtime.settings.home / "tasks" / "train" / task["folder_name"]
         assert task["status"] == "queued"
-        assert task["combination_id"] == combination["id"]
-        assert task["combination_revision_id"] == revision["id"]
+        assert task["logical_dataset_ids"] == [logical_dataset["id"]]
+        assert task["logical_revision_ids"] == [revision["id"]]
         assert (task_dir / "task.json").is_file()
-        assert (task_dir / "input" / "combination-revision.json").is_file()
+        assert (task_dir / "input" / "data-sources.json").is_file()
         config = yaml.safe_load((task_dir / "input" / "data.yaml").read_text())
         assert Path(config["train"]).parent == task_dir / "input"
         assert len((task_dir / "input" / "train.txt").read_text().splitlines()) == 16
@@ -179,17 +173,13 @@ def test_v2_rejects_same_class_names_in_different_id_order(tmp_path: Path) -> No
                 json={"rates": {"train": 0.8, "val": 0.2, "test": 0}, "seed": 1},
             ).json()
             sources.append({"dataset_id": dataset["id"], "split_id": split["id"], "include": ["train", "val"]})
-        combination = client.post(
-            "/api/v2/dataset-combinations",
-            json={"name": "invalid"},
-        ).json()
         response = client.post(
-            f"/api/v2/dataset-combinations/{combination['id']}/revisions",
-            json={"sources": sources},
+            "/api/v2/logical-datasets",
+            json={"name": "invalid", "sources": sources, "mode": "from_splits"},
         )
         assert response.status_code == 422
         assert "类别 ID、名称或顺序不一致" in response.json()["detail"]
-        assert client.get(f"/api/v2/dataset-combinations/{combination['id']}/revisions").json() == []
+        assert client.get("/api/v2/logical-datasets").json() == []
     finally:
         app.dependency_overrides.clear()
 
@@ -202,8 +192,8 @@ def test_v2_handshake_reports_new_domain_capabilities(tmp_path: Path) -> None:
         assert response.json()["api_version"] == "v2"
         assert "dataset.discovery" in response.json()["capabilities"]
         assert "dataset.profile" in response.json()["capabilities"]
-        assert "dataset.logical-combinations" in response.json()["capabilities"]
-        assert "training.combination-snapshot" in response.json()["capabilities"]
+        assert "dataset.logical-datasets" in response.json()["capabilities"]
+        assert "training.logical-snapshot" in response.json()["capabilities"]
     finally:
         app.dependency_overrides.clear()
 
@@ -246,7 +236,7 @@ def test_scheduler_assigns_best_free_gpu_and_persists_completion(tmp_path: Path)
             f"/api/v2/datasets/{dataset['id']}/splits",
             json={"rates": {"train": 0.8, "val": 0.2, "test": 0}, "seed": 42},
         ).json()
-        _, revision = create_combination_revision(
+        _, revision = create_logical_revision(
             client,
             [{"dataset_id": dataset["id"], "split_id": split["id"], "include": ["train", "val"]}],
             "scheduled-data",
@@ -256,7 +246,7 @@ def test_scheduler_assigns_best_free_gpu_and_persists_completion(tmp_path: Path)
             json={
                 "name": "scheduled",
                 "model_id": "model.pt",
-                "combination_revision_id": revision["id"],
+                "logical_revision_ids": [revision["id"]],
                 "resource_request": {"allocation": "auto", "gpu_count": 1},
             },
         ).json()
@@ -284,7 +274,7 @@ def test_training_results_and_model_version_reference_task_weight(tmp_path: Path
             f"/api/v2/datasets/{dataset['id']}/splits",
             json={"rates": {"train": 0.8, "val": 0.2, "test": 0}, "seed": 42},
         ).json()
-        _, revision = create_combination_revision(
+        _, revision = create_logical_revision(
             client,
             [{"dataset_id": dataset["id"], "split_id": split["id"], "include": ["train", "val"]}],
             "publishable-data",
@@ -294,7 +284,7 @@ def test_training_results_and_model_version_reference_task_weight(tmp_path: Path
             json={
                 "name": "publishable",
                 "model_id": "base.pt",
-                "combination_revision_id": revision["id"],
+                "logical_revision_ids": [revision["id"]],
                 "resource_request": {"allocation": "auto", "gpu_count": 1},
             },
         ).json()

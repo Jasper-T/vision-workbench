@@ -34,8 +34,8 @@ class BackendWorkspace:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self.root = settings.home
-        self.datasets = self.root / "datasets"
-        self.combinations = self.root / "combinations"
+        self.datasets = self.root / "physical-datasets"
+        self.logical_datasets = self.root / "logical-datasets"
         self.tasks = self.root / "tasks"
         self.train_tasks = self.tasks / "train"
         self.val_tasks = self.tasks / "val"
@@ -48,7 +48,7 @@ class BackendWorkspace:
         for path in (
             self.root,
             self.datasets,
-            self.combinations,
+            self.logical_datasets,
             self.train_tasks,
             self.val_tasks,
             self.predict_tasks,
@@ -66,13 +66,16 @@ class BackendWorkspace:
         return self._child(self.datasets, dataset_id)
 
     def split_dir(self, dataset_id: str, split_id: str) -> Path:
-        return self._child(self.dataset_dir(dataset_id) / "splits", split_id)
+        return self._child(self.root / "logical-splits" / dataset_id, split_id)
 
-    def combination_dir(self, combination_id: str) -> Path:
-        return self._child(self.combinations, combination_id)
+    def snapshot_dir(self, dataset_id: str, snapshot_id: str) -> Path:
+        return self._child(self.dataset_dir(dataset_id) / "snapshots", snapshot_id)
 
-    def combination_revision_dir(self, combination_id: str, revision_id: str) -> Path:
-        return self._child(self.combination_dir(combination_id) / "revisions", revision_id)
+    def logical_dataset_dir(self, logical_dataset_id: str) -> Path:
+        return self._child(self.logical_datasets, logical_dataset_id)
+
+    def logical_revision_dir(self, logical_dataset_id: str, revision_id: str) -> Path:
+        return self._child(self.logical_dataset_dir(logical_dataset_id) / "revisions", revision_id)
 
     def task_dir(self, kind: str, folder_name: str) -> Path:
         roots = {"train": self.train_tasks, "val": self.val_tasks, "predict": self.predict_tasks}

@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.vision_workbench.dsetkit_adapter import DsetkitAdapter
+from backend.vision_workbench.dsetkit_adapter import DsetkitAdapter, JobCancelled
 from backend.vision_workbench.infrastructure.filesystem import DatasetRegistry
 from backend.vision_workbench.models import DatasetImportRequest
 
@@ -41,13 +41,14 @@ def test_profile_exposes_invalid_images_and_orphan_labels(tmp_path: Path) -> Non
     (dataset / "labels" / "orphan.txt").write_text("0 0.5 0.5 0.5 0.5\n", encoding="utf-8")
 
     adapter = DsetkitAdapter(DatasetRegistry(tmp_path / "state"))
-    summary = adapter.import_dataset(DatasetImportRequest(path=str(dataset), names=["object"]))
+    summary = adapter.import_dataset(DatasetImportRequest(check_images=True, path=str(dataset), names=["object"]))
 
-    assert summary.image_count == 2
+    assert summary.image_count == 1
+    assert summary.total_image_count == 2
     assert summary.positive_image_count == 1
     assert summary.invalid_image_count == 1
     assert summary.orphan_label_count == 1
-    assert summary.label_count == 2
+    assert summary.label_count == 1
 
 
 def test_discovery_supports_voc_annotations_alias(tmp_path: Path) -> None:
@@ -94,7 +95,7 @@ def test_import_unannotated_image_dataset(tmp_path: Path) -> None:
     adapter = DsetkitAdapter(registry)
     summary = adapter.import_dataset(DatasetImportRequest(path=str(dataset)))
 
-    assert summary.source_format == "unannotated"
+    assert summary.source_format is None
     assert summary.annotation_status == "unannotated"
     assert summary.sample_composition is None
     assert summary.label_count == 0
@@ -136,6 +137,9 @@ def test_annotated_dataset_sample_composition_is_mutually_exclusive(tmp_path: Pa
 
 def test_split_is_non_destructive(tmp_path: Path) -> None:
     dataset = make_yolo_dataset(tmp_path)
+    image = dataset / "images" / "image_001.jpg"
+    (dataset / "images" / "image_002.jpg").write_bytes(image.read_bytes())
+    before = {p.relative_to(dataset): p.read_bytes() for p in dataset.rglob("*") if p.is_file()}
     registry = DatasetRegistry(tmp_path / "state")
     adapter = DsetkitAdapter(registry)
     summary = adapter.import_dataset(DatasetImportRequest(path=str(dataset), names=["object"]))
@@ -146,11 +150,69 @@ def test_split_is_non_destructive(tmp_path: Path) -> None:
         record=record,
         operation="split",
         output_dir=str(output),
-        options={"rates": [0.8], "seed": 42},
+        options={"rates": [0.5, 0.5, 0], "seed": 42},
         progress=lambda _value, _message: None,
         cancelled=Event(),
     )
     assert (output / "train.txt").is_file()
     assert (output / "val.txt").is_file()
     assert (dataset / "images" / "image_001.jpg").is_file()
-    assert result["counts"]["val"] == 1
+    assert result["counts"] == {"train": 1, "val": 1, "test": 0}
+    assert before == {p.relative_to(dataset): p.read_bytes() for p in dataset.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_sdk_conversion_outputs_only_labels_and_honors_task_cancellation(tmp_path: Path, cancel: bool) -> None:
+    dataset = make_yolo_dataset(tmp_path)
+    (dataset / "images" / "z_background.jpg").write_bytes((dataset / "images" / "image_001.jpg").read_bytes())
+    before = {p.relative_to(dataset): p.read_bytes() for p in dataset.rglob("*") if p.is_file()}
+    registry = DatasetRegistry(tmp_path / "state")
+    adapter = DsetkitAdapter(registry)
+    summary = adapter.import_dataset(DatasetImportRequest(path=str(dataset), names=["object"]))
+    output = tmp_path / "converted"
+    cancelled = Event()
+    updates = []
+
+    def progress(percent, message):
+        updates.append(percent)
+        if cancel:
+            cancelled.set()
+
+    def convert():
+        return adapter.execute(
+            registry.get(summary.id), "convert", str(output), {"target_format": "voc"}, progress, cancelled
+        )
+
+    if cancel:
+        with pytest.raises(JobCancelled):
+            convert()
+        assert updates == [50]
+    else:
+        result = convert()
+        assert updates == [50, 100] and result["converted_labels"] == 1
+    assert not (output / "images").exists()
+    assert [path.relative_to(output).as_posix() for path in output.rglob("*") if path.is_file()] == [
+        "xmls/image_001.xml"
+    ]
+    assert (output / "xmls" / "image_001.xml").is_file()
+    assert before == {p.relative_to(dataset): p.read_bytes() for p in dataset.rglob("*") if p.is_file()}
+
+
+def test_conversion_uses_explicit_mapping_without_changing_saved_classes(tmp_path: Path) -> None:
+    from xml.etree.ElementTree import parse
+
+    dataset = make_yolo_dataset(tmp_path)
+    (dataset / "labels" / "image_001.txt").write_text("2 0.5 0.5 0.5 0.6\n")
+    registry = DatasetRegistry(tmp_path / "state")
+    adapter = DsetkitAdapter(registry)
+    summary = adapter.import_dataset(DatasetImportRequest(path=str(dataset)))
+    before = registry.get(summary.id)
+    assert before.class_ids == [2] and before.names == [None]
+    with pytest.raises(ValueError, match="requires names for class IDs"):
+        adapter.execute(before, "convert", str(tmp_path / "missing-map"), {"target_format": "voc"},
+                        lambda *_: None, Event())
+    output = tmp_path / "mapped"
+    adapter.execute(before, "convert", str(output), {"target_format": "VOC", "names": ["a", "b", "car"]},
+                    lambda *_: None, Event())
+    assert parse(output / "xmls" / "image_001.xml").findtext("object/name") == "car"
+    assert registry.get(summary.id) == before

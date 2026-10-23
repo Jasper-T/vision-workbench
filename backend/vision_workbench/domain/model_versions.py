@@ -52,4 +52,6 @@ class ModelVersionRecord(BaseModel):
     weight_kind: Literal["best", "last"]
     weight_path: str
     dataset_ids: list[str]
+    logical_revision_ids: list[str] = Field(default_factory=list)
+    snapshot_ids: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)

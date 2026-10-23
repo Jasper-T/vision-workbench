@@ -27,6 +27,7 @@ class UltralyticsProcessRunner:
         gpu_ids: list[int],
         on_exit: ExitCallback,
     ) -> int:
+        self.tasks.verify_sources(task)
         task_dir = self.tasks.task_dir(task)
         if (task_dir / "args.yaml").exists():
             raise RuntimeError("任务目录已经包含 args.yaml，拒绝重复启动")

@@ -66,6 +66,10 @@ class ModelRegistry:
             weight_kind=request.weight_kind,
             weight_path=str(weight_path.resolve()),
             dataset_ids=task.dataset_ids,
+            logical_revision_ids=task.logical_revision_ids,
+            snapshot_ids=list(
+                dict.fromkeys(snapshot for source in task.data_sources for snapshot in source.snapshot_ids)
+            ),
         )
         versions_dir = self.workspace._child(self.workspace.models, model_id) / "versions"
         atomic_write_json(versions_dir / f"{version_id}.json", version.model_dump(mode="json"))

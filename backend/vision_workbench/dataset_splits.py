@@ -1,94 +1,84 @@
 from __future__ import annotations
 
-import random
-import uuid
 from pathlib import Path
+from uuid import uuid4
 
 from .domain.datasets.models import DatasetSplitCreate, DatasetSplitRecord
-from .dsetkit_adapter import DsetkitAdapter
+from .domain.partitions import partition_paths
 from .infrastructure.filesystem import BackendWorkspace, DatasetRegistry
-from .infrastructure.filesystem.workspace import atomic_write_json, atomic_write_text, read_json, safe_resource_name
+from .infrastructure.filesystem.workspace import atomic_write_text
+from .physical_snapshots import snapshot_paths, verify_snapshot
 
 
 class DatasetSplitService:
-    def __init__(
-        self,
-        workspace: BackendWorkspace,
-        registry: DatasetRegistry,
-        adapter: DsetkitAdapter,
-    ) -> None:
+    """Explicit logical partitions; never write into a physical snapshot."""
+
+    def __init__(self, workspace: BackendWorkspace, registry: DatasetRegistry) -> None:
         self.workspace = workspace
         self.registry = registry
-        self.adapter = adapter
 
     def create(self, dataset_id: str, request: DatasetSplitCreate) -> DatasetSplitRecord:
         record = self.registry.get(dataset_id)
-        if record is None:
-            raise KeyError("数据集不存在")
-        paths = [path.resolve() for path in self.adapter.image_paths(dataset_id)]
-        if not paths:
-            raise ValueError("数据集没有可划分的图片")
-
-        random.Random(request.seed).shuffle(paths)
-        train_end = int(len(paths) * request.rates.train)
-        val_end = train_end + int(len(paths) * request.rates.val)
-        splits = {
-            "train": paths[:train_end],
-            "val": paths[train_end:val_end],
-            "test": paths[val_end:],
-        }
-        if request.rates.test == 0:
-            splits["val"].extend(splits.pop("test"))
-        elif request.rates.val == 0:
-            splits["test"] = splits.pop("val") + splits["test"]
-        if not splits["train"]:
-            raise ValueError("训练集为空，请调整划分比例或增加图片")
-
-        split_id = f"split_{uuid.uuid4().hex[:12]}"
-        split_dir = self.workspace.split_dir(dataset_id, split_id)
-        files: dict[str, str | None] = {"train": None, "val": None, "test": None}
-        for split_name, values in splits.items():
-            target = split_dir / f"{split_name}.txt"
-            atomic_write_text(target, "".join(f"{path}\n" for path in values))
-            files[split_name] = target.name
-
+        if record is None or record.snapshot_id is None:
+            raise KeyError("数据集或扫描快照不存在")
+        snapshot = self.registry.snapshot(dataset_id, record.snapshot_id)
+        verify_snapshot(self.registry, snapshot)
+        paths = snapshot_paths(self.registry, snapshot, "all")
+        groups = partition_paths(paths, (request.rates.train, request.rates.val, request.rates.test), request.seed)
+        split_id = f"split_{uuid4().hex}"
+        directory = self.workspace.split_dir(dataset_id, split_id)
+        for name, values in {"all": sorted(paths), **groups}.items():
+            atomic_write_text(directory / f"{name}.txt", "".join(f"{path}\n" for path in values))
         split = DatasetSplitRecord(
             id=split_id,
             dataset_id=dataset_id,
-            name=request.name.strip() or f"{safe_resource_name(record.name, 'dataset')}-{split_id[-6:]}",
+            snapshot_id=snapshot.id,
+            name=request.name.strip() or f"{record.name}-{split_id[-6:]}",
             rates=request.rates,
             seed=request.seed,
-            counts={name: len(values) for name, values in splits.items()},
-            files=files,
+            counts={name: len(values) for name, values in groups.items()},
+            files={name: f"{name}.txt" for name in ("all", "train", "val", "test")},
         )
-        atomic_write_json(split_dir / "split.json", split.model_dump(mode="json"))
-        self.registry.add_split(dataset_id, split_id)
+        with self.registry.store.connect() as db:
+            db.execute(
+                "INSERT INTO dataset_splits VALUES (?, ?, ?, ?)",
+                (
+                    split.id,
+                    dataset_id,
+                    snapshot.id,
+                    self.registry.store.encode(split),
+                ),
+            )
         return split
 
     def list(self, dataset_id: str) -> list[DatasetSplitRecord]:
-        record = self.registry.get(dataset_id)
-        if record is None:
+        if self.registry.get(dataset_id) is None:
             raise KeyError("数据集不存在")
-        values: list[DatasetSplitRecord] = []
-        root = self.workspace.dataset_dir(dataset_id) / "splits"
-        if root.is_dir():
-            for path in root.glob("*/split.json"):
-                try:
-                    values.append(DatasetSplitRecord.model_validate(read_json(path)))
-                except (OSError, ValueError):
-                    continue
-        return sorted(values, key=lambda item: item.created_at, reverse=True)
+        with self.registry.store.connect() as db:
+            return [
+                DatasetSplitRecord.model_validate_json(row[0])
+                for row in db.execute(
+                    "SELECT payload FROM dataset_splits WHERE dataset_id=? ORDER BY rowid DESC",
+                    (dataset_id,),
+                )
+            ]
 
     def get(self, dataset_id: str, split_id: str) -> DatasetSplitRecord:
-        path = self.workspace.split_dir(dataset_id, split_id) / "split.json"
-        if not path.is_file():
+        with self.registry.store.connect() as db:
+            row = db.execute(
+                "SELECT payload FROM dataset_splits WHERE id=? AND dataset_id=?",
+                (
+                    split_id,
+                    dataset_id,
+                ),
+            ).fetchone()
+        if not row:
             raise KeyError("数据集划分不存在")
-        return DatasetSplitRecord.model_validate(read_json(path))
+        return DatasetSplitRecord.model_validate_json(row[0])
 
     def paths(self, dataset_id: str, split_id: str, split_name: str) -> list[Path]:
         split = self.get(dataset_id, split_id)
-        filename = split.files.get(split_name)
-        if not filename:
-            return []
-        path = self.workspace.split_dir(dataset_id, split_id) / filename
-        return [Path(value).resolve() for value in path.read_text(encoding="utf-8").splitlines() if value.strip()]
+        if split_name not in split.files:
+            raise ValueError("未知图片集合")
+        path = self.workspace.split_dir(dataset_id, split_id) / split.files[split_name]
+        return [Path(value) for value in path.read_text().splitlines() if value]

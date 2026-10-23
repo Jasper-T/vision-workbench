@@ -70,12 +70,17 @@ class TaskScheduler:
             return
         for task in [value for value in self.tasks.list() if value.status == "queued"][:available_slots]:
             gpu_ids, message = self._allocate(task)
-            if gpu_ids is None:
-                if task.queue_message != message:
-                    task.queue_message = message
-                    self.tasks.save(task)
-                continue
-            self._launch(task, gpu_ids)
+            with self._lock:
+                current = self.tasks.get(task.id)
+                if current.status != "queued":
+                    self._release(task.id)
+                    continue
+                if gpu_ids is None:
+                    if current.queue_message != message:
+                        current.queue_message = message
+                        self.tasks.save(current)
+                    continue
+            self._launch(current, gpu_ids)
 
     def cancel(self, task_id: str) -> TrainingTaskRecord:
         with self._lock:
@@ -86,12 +91,13 @@ class TaskScheduler:
                 task.queue_message = "任务已取消"
                 self.tasks.save(task)
                 return task
-            if task.status not in {"allocating", "starting", "running", "cancelling"}:
+            if task.status not in {"allocating", "starting", "running"}:
                 return task
+            was_starting = task.status in {"allocating", "starting"}
             task.status = "cancelling"
             task.queue_message = "正在终止训练进程"
             self.tasks.save(task)
-            if not self.runner.cancel(task.id):
+            if not self.runner.cancel(task.id) and not was_starting:
                 task.status = "interrupted"
                 task.completed_at = utc_now()
                 task.error = "训练进程不存在或无法终止"
@@ -162,25 +168,44 @@ class TaskScheduler:
             return selected, "资源已分配"
 
     def _launch(self, task: TrainingTaskRecord, gpu_ids: list[int]) -> None:
-        task.status = "starting"
-        task.queue_message = "正在启动 Ultralytics 训练进程"
-        task.resource_assignment = ResourceAssignment(gpu_ids=gpu_ids)
-        self.tasks.save(task)
+        with self._lock:
+            task = self.tasks.get(task.id)
+            if task.status != "queued":
+                self._release(task.id)
+                return
+            task.status = "starting"
+            task.queue_message = "正在启动 Ultralytics 训练进程"
+            task.resource_assignment = ResourceAssignment(gpu_ids=gpu_ids)
+            self.tasks.save(task)
         try:
             pid = self.runner.start(task, gpu_ids, self._on_exit)
         except Exception as error:
-            task.status = "failed"
-            task.completed_at = utc_now()
-            task.error = str(error)
-            task.queue_message = "训练进程启动失败"
-            self._release(task.id)
-            self.tasks.save(task)
+            with self._lock:
+                current = self.tasks.get(task.id)
+                if current.status == "cancelling":
+                    current.status = "cancelled"
+                    current.queue_message = "任务已取消"
+                elif current.status == "starting":
+                    current.status = "failed"
+                    current.error = str(error)
+                    current.queue_message = "训练进程启动失败"
+                current.completed_at = utc_now()
+                self._release(task.id)
+                self.tasks.save(current)
             return
-        task.status = "running"
-        task.started_at = utc_now()
-        task.queue_message = "训练中"
-        task.resource_assignment = ResourceAssignment(gpu_ids=gpu_ids, pid=pid)
-        self.tasks.save(task)
+        with self._lock:
+            current = self.tasks.get(task.id)
+            if current.status == "cancelling":
+                self.runner.cancel(task.id)
+                return
+            # The exit callback may have already persisted completion.
+            if current.status != "starting":
+                return
+            current.status = "running"
+            current.started_at = utc_now()
+            current.queue_message = "训练中"
+            current.resource_assignment = ResourceAssignment(gpu_ids=gpu_ids, pid=pid)
+            self.tasks.save(current)
 
     def _on_exit(self, task_id: str, exit_code: int, runner_error: str | None) -> None:
         with self._lock:

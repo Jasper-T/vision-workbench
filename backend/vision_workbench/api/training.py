@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 
@@ -31,7 +33,7 @@ def create_task(
 ) -> TrainingTaskRecord:
     try:
         return services.training.submit(request)
-    except (KeyError, ValueError) as error:
+    except (KeyError, ValueError, OSError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
@@ -41,6 +43,11 @@ def cancel_task(task_id: str, services: BackendServices = Depends(get_services))
         return services.training.cancel(task_id)
     except KeyError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.get("/options")
+def training_options(services: BackendServices = Depends(get_services)):
+    return services.training.options()
 
 
 @router.get("/{task_id}", response_model=TrainingTaskRecord)
@@ -106,4 +113,16 @@ def download_task(task_id: str, services: BackendServices = Depends(get_services
         archive = services.training.archive(task_id)
         return FileResponse(archive, media_type="application/zip", filename=f"{task.folder_name}.zip")
     except KeyError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.get("/{task_id}/inputs/{name}")
+def input_file(
+    task_id: str,
+    name: Literal["all.txt", "train.txt", "val.txt", "test.txt", "data.yaml", "data-sources.json"],
+    services: BackendServices = Depends(get_services),
+) -> FileResponse:
+    try:
+        return FileResponse(services.training.input_file(task_id, name), filename=name)
+    except (KeyError, FileNotFoundError) as error:
         raise HTTPException(status_code=404, detail=str(error)) from error

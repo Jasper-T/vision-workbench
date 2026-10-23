@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, Database, Folder, RefreshCw, Server, X } from "lucide-react";
 import { api } from "../api/client";
-import type { DatasetFormat, DatasetImportInput, DirectoryListing } from "../types";
+import type { DatasetFormat, DatasetSourceInput, DirectoryListing } from "../types";
 
 interface ServerDirectoryDialogProps {
   onClose: () => void;
-  onSelect: (input: DatasetImportInput) => void;
+  onSelect: (input: DatasetSourceInput) => void;
 }
 
 export function ServerDirectoryDialog({ onClose, onSelect }: ServerDirectoryDialogProps) {
@@ -14,10 +14,14 @@ export function ServerDirectoryDialog({ onClose, onSelect }: ServerDirectoryDial
   const [error, setError] = useState("");
   const [sourceFormat, setSourceFormat] = useState<DatasetFormat | "auto">("auto");
   const [names, setNames] = useState("");
+  const [checkAnnotations, setCheckAnnotations] = useState<boolean | undefined>();
+  const [checkImages, setCheckImages] = useState<boolean | undefined>();
 
   function select(path: string) {
     onSelect({
       path,
+      check_annotations: checkAnnotations,
+      check_images: checkImages,
       source_format: sourceFormat === "auto" ? undefined : sourceFormat,
       names: names.split(/[,，\n]/).map((name) => name.trim()).filter(Boolean),
     });
@@ -58,19 +62,21 @@ export function ServerDirectoryDialog({ onClose, onSelect }: ServerDirectoryDial
           {!error && !loading ? listing?.entries.map((entry) => (
             <button className="directory-row" key={entry.path} onClick={() => void load(entry.path)} onDoubleClick={() => entry.is_dataset && select(entry.path)} type="button">
               <span className={entry.is_dataset ? "directory-icon dataset" : "directory-icon"}>{entry.is_dataset ? <Database size={20} /> : <Folder size={20} />}</span>
-              <span><strong>{entry.name}</strong><small>{entry.is_dataset ? "可导入的数据集目录" : "文件夹"}</small></span>
+              <span><strong>{entry.name}</strong><small>{entry.is_dataset ? "可选择的数据集目录" : "文件夹"}</small></span>
               {entry.is_dataset ? <em>数据集</em> : null}
             </button>
           )) : null}
         </div>
         <div className="directory-import-options">
-          <label><span>标注格式</span><select value={sourceFormat} onChange={(event) => setSourceFormat(event.target.value as DatasetFormat | "auto")}><option value="auto">自动发现</option><option value="yolo">YOLO</option><option value="labelme">LabelMe</option><option value="voc">Pascal VOC</option><option value="unannotated">未标注</option></select></label>
-          <label><span>类别名称（可选）</span><input value={names} onChange={(event) => setNames(event.target.value)} disabled={sourceFormat === "unannotated"} placeholder="person, car, bicycle（按类别 ID 排列）" /></label>
+          <label><span>标注格式</span><select value={sourceFormat} onChange={(event) => setSourceFormat(event.target.value as DatasetFormat | "auto")}><option value="auto">自动发现</option><option value="yolo">YOLO</option><option value="labelme">LabelMe</option><option value="voc">Pascal VOC</option></select></label>
+          <label><span>YOLO 类别名称（可选）</span><input value={names} onChange={(event) => setNames(event.target.value)} placeholder="person, car, bicycle（按类别 ID 排列）" /></label>
+          <label className="scan-option"><input type="checkbox" checked={checkAnnotations ?? true} onChange={(event) => setCheckAnnotations(event.target.checked)} /><span>检查标注</span></label>
+          <label className="scan-option"><input type="checkbox" checked={checkImages ?? false} onChange={(event) => setCheckImages(event.target.checked)} /><span>检查图片（完整解码）</span></label>
         </div>
         <footer className="dialog-footer directory-footer">
-          <span>{listing?.current_is_dataset ? "已识别到标准图片数据集，可以导入" : "请选择包含 images 子目录的数据集根目录"}</span>
+          <span>{listing?.current_is_dataset ? "已识别到标准图片数据集" : "请选择包含 images 或 train / val / test 的数据集根目录"}</span>
           <button className="secondary-button" onClick={onClose} type="button">取消</button>
-          <button className="primary-button" disabled={!listing?.current_is_dataset || loading} onClick={() => listing && select(listing.current)} type="button">导入此目录</button>
+          <button className="primary-button" disabled={!listing?.current_is_dataset || loading} onClick={() => listing && select(listing.current)} type="button">选择此目录</button>
         </footer>
       </section>
     </div>

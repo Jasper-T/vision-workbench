@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -22,9 +23,10 @@ def run_release(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_project_versions_are_in_sync() -> None:
-    result = run_release("check", "v0.1.0")
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    result = run_release("check", f"v{version}")
     assert result.returncode == 0, result.stderr
-    assert "release metadata ok: v0.1.0" in result.stdout
+    assert f"release metadata ok: v{version}" in result.stdout
 
 
 def test_changelog_notes_exclude_link_definitions(tmp_path: Path) -> None:

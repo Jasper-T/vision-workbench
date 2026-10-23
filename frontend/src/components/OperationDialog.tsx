@@ -5,22 +5,22 @@ import {
   Info,
   Play,
   ShieldCheck,
-  Split,
   X,
 } from "lucide-react";
 import { api } from "../api/client";
-import type { CreateJobInput, DatasetFormat, DatasetSummary, JobOperation } from "../types";
+import type { CreateJobInput, DatasetFormat, DatasetSummary } from "../types";
 import type { OperationKind } from "./DatasetInspector";
 
-const TITLES: Record<OperationKind, string> = {
-  convert: "格式转换",
-  split: "数据集划分",
+type ProcessingOperation = Exclude<OperationKind, "split">;
+
+const TITLES: Record<ProcessingOperation, string> = {
+  convert: "标签转换",
   integrity: "完整性检查",
 };
 
 interface OperationDialogProps {
   dataset: DatasetSummary;
-  operation: OperationKind;
+  operation: ProcessingOperation;
   onClose: () => void;
   onCreated: () => void;
   onError: (message: string) => void;
@@ -28,11 +28,7 @@ interface OperationDialogProps {
 
 export function OperationDialog({ dataset, operation, onClose, onCreated, onError }: OperationDialogProps) {
   const [targetFormat, setTargetFormat] = useState<DatasetFormat>(dataset.source_format === "yolo" ? "voc" : "yolo");
-  const [train, setTrain] = useState(80);
-  const [val, setVal] = useState(10);
-  const [seed, setSeed] = useState(42);
   const [submitting, setSubmitting] = useState(false);
-  const test = Math.max(0, 100 - train - val);
 
   async function submit() {
     if (dataset.is_demo) {
@@ -41,13 +37,11 @@ export function OperationDialog({ dataset, operation, onClose, onCreated, onErro
     }
     setSubmitting(true);
     try {
-      let jobOperation: JobOperation = operation as JobOperation;
       let options: Record<string, unknown> = {};
       if (operation === "convert") options = { target_format: targetFormat };
-      if (operation === "split") options = { rates: [train / 100, val / 100, test / 100], seed };
       const input: CreateJobInput = {
         dataset_id: dataset.id,
-        operation: jobOperation,
+        operation,
         options,
       };
       await api.createJob(input);
@@ -74,7 +68,7 @@ export function OperationDialog({ dataset, operation, onClose, onCreated, onErro
                 <div className="readonly-field">{dataset.name}</div>
               </FormRow>
               <FormRow label="源格式" hint="自动识别的标注格式">
-                <div className="readonly-field">{dataset.source_format.toUpperCase()}</div>
+                <div className="readonly-field">{dataset.source_format?.toUpperCase() ?? "—"}</div>
               </FormRow>
               <div className="info-strip"><Info size={16} />处理结果保存在远程后端隔离工作区，完成后可在任务中心下载 ZIP。</div>
             </FormSection>
@@ -86,18 +80,7 @@ export function OperationDialog({ dataset, operation, onClose, onCreated, onErro
                     {(["yolo", "labelme", "voc"] as const).filter((format) => format !== dataset.source_format).map((format) => <option value={format} key={format}>{format.toUpperCase()}</option>)}
                   </select>
                 </FormRow>
-                <div className="info-strip"><Info size={16} />原始图片会复制到新目录，源数据不会被修改。</div>
-              </FormSection>
-            ) : null}
-
-            {operation === "split" ? (
-              <FormSection title="划分比例">
-                <div className="split-fields">
-                  <label>训练集<input type="number" min="1" max="98" value={train} onChange={(event) => setTrain(Number(event.target.value))} /><span>%</span></label>
-                  <label>验证集<input type="number" min="1" max="98" value={val} onChange={(event) => setVal(Number(event.target.value))} /><span>%</span></label>
-                  <label>测试集<input readOnly value={test} /><span>%</span></label>
-                </div>
-                <FormRow label="随机种子" hint="相同种子可以复现划分结果"><input type="number" value={seed} onChange={(event) => setSeed(Number(event.target.value))} /></FormRow>
+                <div className="info-strip"><Info size={16} />仅输出转换后的标签，不复制图片，源数据不会被修改。</div>
               </FormSection>
             ) : null}
 
@@ -111,7 +94,7 @@ export function OperationDialog({ dataset, operation, onClose, onCreated, onErro
             <h3>任务摘要</h3>
             <dl>
               <div><dt>输入图片</dt><dd>{dataset.image_count.toLocaleString()}</dd></div>
-              <div><dt>预计输出</dt><dd>{operation === "convert" ? `${dataset.image_count.toLocaleString()} 张图片` : "报告文件"}</dd></div>
+              <div><dt>预计输出</dt><dd>{operation === "convert" ? `${dataset.label_count.toLocaleString()} 个标签文件` : "报告文件"}</dd></div>
               <div><dt>类别数量</dt><dd>{dataset.classes.length}</dd></div>
               <div><dt>写入方式</dt><dd>新建目录</dd></div>
             </dl>
@@ -123,16 +106,15 @@ export function OperationDialog({ dataset, operation, onClose, onCreated, onErro
         </div>
         <footer className="dialog-footer">
           <button className="secondary-button" onClick={onClose} type="button">取消</button>
-          <button className="primary-button" disabled={submitting} onClick={submit} type="button"><Play size={16} fill="currentColor" />{submitting ? "正在创建" : "开始处理"}</button>
+          <button className="primary-button" disabled={submitting} onClick={submit} type="button"><Play size={16} fill="currentColor" />{submitting ? "正在创建" : operation === "convert" ? "开始转换" : "开始处理"}</button>
         </footer>
       </section>
     </div>
   );
 }
 
-function DialogIcon({ operation }: { operation: OperationKind }) {
+function DialogIcon({ operation }: { operation: ProcessingOperation }) {
   if (operation === "convert") return <ArrowLeftRight size={20} />;
-  if (operation === "split") return <Split size={20} />;
   return <ShieldCheck size={20} />;
 }
 

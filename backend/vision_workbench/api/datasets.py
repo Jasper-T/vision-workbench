@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 
 from ..bootstrap import BackendServices
 from ..domain.datasets.models import DatasetSplitCreate, DatasetSplitRecord
-from ..models import DatasetImportRequest, DatasetSummary
+from ..models import DatasetImportRequest, DatasetScanOptions, DatasetSummary, DatasetUpdateRequest
 from .dependencies import get_services
 
 router = APIRouter(prefix="/api/v2/datasets", tags=["datasets-v2"])
@@ -23,7 +25,9 @@ def register_dataset(
 ) -> DatasetSummary:
     try:
         return services.datasets.import_dataset(request)
-    except ValueError as error:
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except (OSError, ValueError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
@@ -33,6 +37,42 @@ def get_dataset(dataset_id: str, services: BackendServices = Depends(get_service
         return services.datasets.get(dataset_id)
     except KeyError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.put("/{dataset_id}", response_model=DatasetSummary)
+def update_dataset(
+    dataset_id: str,
+    request: DatasetUpdateRequest,
+    services: BackendServices = Depends(get_services),
+) -> DatasetSummary:
+    try:
+        return services.datasets.update(dataset_id, request)
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.post("/{dataset_id}/refresh", response_model=DatasetSummary)
+def refresh_dataset(
+    dataset_id: str, options: DatasetScanOptions | None = None, services: BackendServices = Depends(get_services)
+) -> DatasetSummary:
+    try:
+        return services.datasets.refresh(dataset_id, options)
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except (OSError, ValueError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.post("/{dataset_id}/check-images", response_model=DatasetSummary)
+def check_images(dataset_id: str, services: BackendServices = Depends(get_services)) -> DatasetSummary:
+    try:
+        return services.datasets.check_images(dataset_id)
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except (OSError, ValueError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.delete("/{dataset_id}")
@@ -51,6 +91,8 @@ def get_sample(dataset_id: str, index: int, services: BackendServices = Depends(
         raise HTTPException(status_code=404, detail=str(error)) from error
     except IndexError as error:
         raise HTTPException(status_code=416, detail=str(error)) from error
+    except (ValueError, OSError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.get("/{dataset_id}/samples/{index}/image")
@@ -61,6 +103,8 @@ def get_sample_image(dataset_id: str, index: int, services: BackendServices = De
         raise HTTPException(status_code=404, detail=str(error)) from error
     except IndexError as error:
         raise HTTPException(status_code=416, detail=str(error)) from error
+    except (ValueError, OSError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @router.get("/{dataset_id}/splits", response_model=list[DatasetSplitRecord])
@@ -96,5 +140,30 @@ def get_split(
 ) -> DatasetSplitRecord:
     try:
         return services.datasets.get_split(dataset_id, split_id)
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.get("/{dataset_id}/snapshots")
+def list_snapshots(dataset_id: str, services: BackendServices = Depends(get_services)):
+    try:
+        return services.datasets.snapshots(dataset_id)
+    except KeyError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@router.get("/{dataset_id}/snapshots/{snapshot_id}/members/{name}")
+def snapshot_members(
+    dataset_id: str,
+    snapshot_id: str,
+    name: Literal["all", "train", "val", "test"],
+    services: BackendServices = Depends(get_services),
+):
+    try:
+        return FileResponse(
+            services.datasets.snapshot_file(dataset_id, snapshot_id, name),
+            media_type="text/plain",
+            filename=f"{name}.txt",
+        )
     except KeyError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error

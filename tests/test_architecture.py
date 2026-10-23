@@ -36,7 +36,9 @@ def test_removed_or_private_dsetkit_apis_are_not_used_by_project_code() -> None:
     for root in (ROOT / "backend", ROOT / "scripts"):
         for path in root.rglob("*.py"):
             source = path.read_text(encoding="utf-8")
-            for symbol in ("FORMAT_DIRS", "FORMAT_SUFFIXES", "Dataset.stats(", "_READERS"):
+            for symbol in (
+                "FORMAT_DIRS", "FORMAT_SUFFIXES", "Dataset.stats(", "_READERS", "export_scan(", "from_scan(",
+            ):
                 if symbol in source:
                     violations.append(f"{path.relative_to(ROOT)} uses {symbol}")
     assert violations == []
@@ -46,7 +48,7 @@ def test_backend_services_only_exposes_application_services() -> None:
     assert {field.name for field in fields(BackendServices)} == {
         "settings",
         "datasets",
-        "combinations",
+        "logical_datasets",
         "training",
         "models",
         "filesystem",
@@ -89,6 +91,8 @@ def test_application_layer_depends_on_ports_not_concrete_adapters() -> None:
                 continue
             module_parts = set((node.module or "").split("."))
             matched = module_parts & forbidden
+            if node.module == "logical_datasets":
+                matched.add("logical_datasets")
             if matched:
                 violations.append(f"{path.name}:{node.lineno} imports {', '.join(sorted(matched))}")
     assert violations == []

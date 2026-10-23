@@ -16,7 +16,13 @@ my-dataset/
     └── 0002.txt
 ```
 
+原生划分也可使用 `dataset/train/images`、`dataset/train/labels`，以及对应的 val/test 目录；也支持 `dataset/images/train` 配合 `dataset/labels/train`。只有识别到有效的分区图片目录布局才记录原生已划分标记；分区统计仅包括扫描后可处理的成员。
+
+数据集和逻辑版本元数据存于状态卷 `/data/workbench.sqlite3`；物理清单位于 `/data/physical-datasets`，逻辑版本清单位于 `/data/logical-datasets`。`/datasets` 始终只读，不写入扫描清单。备份应同时包含 SQLite 数据库的一致性备份和工作区清单；SQLite 使用 WAL，不能在运行中只复制单个数据库文件。0.2.0 不兼容旧 JSON 状态和旧版扫描载荷；升级应保留原状态卷备份，使用新状态卷重新登记来源。
+
 服务端解析真实路径并阻止 `..`、绝对路径和符号链接逃逸。索引与任务结果写入 `VISION_WORKBENCH_HOME`，不会写回只读源目录。
+
+后端依赖已固定到 dsetkit 0.6.1 的已发布提交，正常安装与镜像构建不需要本地 SDK 工作树。
 
 ## 本地开发
 

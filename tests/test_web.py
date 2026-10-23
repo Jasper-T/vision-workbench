@@ -115,3 +115,45 @@ def test_web_job_uses_workspace_and_downloads_result(monkeypatch, tmp_path) -> N
     assert download.status_code == 200
     with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
         assert "integrity-report.txt" in archive.namelist()
+
+
+def test_converted_labels_can_only_be_saved_after_success_without_reconversion(monkeypatch, tmp_path):
+    from threading import Event
+
+    client, _ = configure_web_workspace(tmp_path)
+    services = main.app.dependency_overrides[get_services]()
+    dataset = client.post("/api/datasets/import", json={"path": "sample", "names": ["object"]}).json()
+    started, release = Event(), Event()
+    original = services.datasets.engine.execute
+    calls = []
+
+    def execute(*args, **kwargs):
+        calls.append(kwargs["operation"])
+        started.set()
+        assert release.wait(timeout=5)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(services.datasets.engine, "execute", execute)
+    try:
+        response = client.post("/api/jobs", json={
+            "dataset_id": dataset["id"], "operation": "convert", "options": {"target_format": "VOC"},
+        })
+        assert response.status_code == 200 and started.wait(timeout=5)
+        job_id = response.json()["id"]
+        assert client.get(f"/api/jobs/{job_id}/download").status_code == 409
+    finally:
+        release.set()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        job = next(item for item in client.get("/api/jobs").json() if item["id"] == job_id)
+        if job["status"] in {"completed", "failed", "cancelled"}:
+            break
+        time.sleep(0.02)
+    assert job["status"] == "completed", job
+    assert job["result"]["target_format"] == "voc"
+    for _ in range(2):
+        download = client.get(f"/api/jobs/{job_id}/download")
+        assert download.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+            assert [name for name in archive.namelist() if not name.endswith("/")] == ["xmls/frame.xml"]
+    assert calls == ["convert"]

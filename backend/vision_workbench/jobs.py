@@ -16,7 +16,7 @@ from .dsetkit_adapter import DsetkitAdapter, JobCancelled
 from .models import JobCreateRequest, JobView
 
 OPERATION_LABELS = {
-    "convert": "格式转换",
+    "convert": "标签转换",
     "split": "数据集划分",
     "integrity": "完整性检查",
 }

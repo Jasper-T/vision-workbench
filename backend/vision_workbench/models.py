@@ -3,10 +3,12 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-DatasetFormat = Literal["yolo", "labelme", "voc", "unannotated"]
-AnnotationStatus = Literal["annotated", "unannotated"]
+from .domain.datasets.models import DatasetMetadata
+
+DatasetFormat = Literal["yolo", "labelme", "voc"]
+AnnotationStatus = Literal["annotated", "partially_annotated", "unannotated"]
 SampleComposition = Literal["positive_only", "negative_only", "mixed"]
 JobOperation = Literal["convert", "split", "integrity"]
 JobStatus = Literal["queued", "running", "completed", "failed", "cancelled"]
@@ -33,19 +35,24 @@ class SampleView(BaseModel):
 
 class ClassStat(BaseModel):
     id: int
-    name: str
+    name: str | None
     instances: int
     color: str
 
 
-class DatasetSummary(BaseModel):
+class DatasetSummary(DatasetMetadata):
     id: str
     name: str
     root: str
-    source_format: DatasetFormat
+    source_format: DatasetFormat | None
     annotation_status: AnnotationStatus = "annotated"
     sample_composition: SampleComposition | None = None
     image_count: int
+    total_image_count: int = 0
+    sample_errors: list[dict[str, str]] = Field(default_factory=list)
+    scan_warnings: list[str] = Field(default_factory=list)
+    annotations_checked: bool = False
+    images_checked: bool = False
     label_count: int
     positive_image_count: int
     background_count: int
@@ -55,24 +62,46 @@ class DatasetSummary(BaseModel):
     classes: list[ClassStat] = Field(default_factory=list)
     preview: SampleView | None = None
     is_demo: bool = False
+    created_at: str = ""
+    updated_at: str = ""
+    last_scanned_at: str | None = None
+    path_status: Literal["accessible", "missing", "permission_denied", "invalid"] = "accessible"
+    path_message: str = ""
+    is_native_split: bool = False
+    split_counts: dict[str, int] = Field(default_factory=lambda: {"train": 0, "val": 0, "test": 0})
+    snapshot_id: str | None = None
 
     @model_validator(mode="after")
     def dataset_tags_are_consistent(self) -> "DatasetSummary":
         is_unannotated = self.annotation_status == "unannotated"
-        if (self.source_format == "unannotated") != is_unannotated:
+        if (self.source_format is None) != is_unannotated:
             raise ValueError("未标注状态与数据集格式不一致")
         if is_unannotated and self.sample_composition is not None:
             raise ValueError("未标注数据集不能设置正负样本构成")
-        if not is_unannotated and self.sample_composition is None:
+        if not is_unannotated and self.image_count > 0 and self.sample_composition is None:
             raise ValueError("已标注数据集必须设置正负样本构成")
         return self
 
 
-class DatasetImportRequest(BaseModel):
+class DatasetScanOptions(BaseModel):
+    check_annotations: bool | None = None
+    check_images: bool | None = None
+
+    def sdk_options(self) -> dict[str, bool]:
+        return self.model_dump(include={"check_annotations", "check_images"}, exclude_none=True)
+
+
+class DatasetImportRequest(DatasetMetadata, DatasetScanOptions):
+    model_config = ConfigDict(extra="forbid")
+
     path: str
-    name: str | None = None
     source_format: DatasetFormat | None = None
     names: list[str] = Field(default_factory=list)
+
+    @field_validator("source_format", mode="before")
+    @classmethod
+    def normalize_source_format(cls, value):
+        return value.lower() if isinstance(value, str) else value
 
     @field_validator("path")
     @classmethod
@@ -80,6 +109,12 @@ class DatasetImportRequest(BaseModel):
         if not value.strip():
             raise ValueError("数据集路径不能为空")
         return value
+
+
+class DatasetUpdateRequest(DatasetMetadata):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=120)
 
 
 class JobCreateRequest(BaseModel):

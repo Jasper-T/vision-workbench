@@ -12,8 +12,9 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from . import __version__
 from .api import router as api_v2_router
-from .api.dependencies import get_services
-from .bootstrap import BackendServices, services
+from .api.dependencies import get_app_services, get_services
+from .bootstrap import BackendServices
+from .config import get_settings
 from .models import (
     DatasetImportRequest,
     DirectoryListing,
@@ -23,7 +24,8 @@ from .models import (
 )
 
 API_VERSION = "v1"
-API_TOKEN = services.settings.api_token.strip()
+settings = get_settings()
+API_TOKEN = settings.api_token.strip()
 CAPABILITIES = [
     "directory-browser",
     "dataset-preview",
@@ -35,18 +37,20 @@ CAPABILITIES = [
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
-    services.start()
+async def lifespan(application: FastAPI):
+    container = get_app_services(application)
+    container.start()
     try:
         yield
     finally:
-        services.stop()
+        container.stop()
 
 
 app = FastAPI(title="Vision Workbench API", version=__version__, lifespan=lifespan)
+app.state.services = None
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=services.settings.allowed_origins,
+    allow_origins=settings.allowed_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
@@ -136,7 +140,9 @@ def import_dataset(
 ):
     try:
         return container.datasets.import_dataset(request)
-    except ValueError as error:
+    except RuntimeError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+    except (OSError, ValueError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
 
@@ -165,6 +171,8 @@ def sample(
         raise HTTPException(status_code=404, detail=str(error)) from error
     except IndexError as error:
         raise HTTPException(status_code=416, detail=str(error)) from error
+    except (ValueError, OSError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.get("/api/datasets/{dataset_id}/samples/{index}/image")
@@ -179,6 +187,8 @@ def sample_image(
         raise HTTPException(status_code=404, detail=str(error)) from error
     except IndexError as error:
         raise HTTPException(status_code=416, detail=str(error)) from error
+    except (ValueError, OSError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     return FileResponse(path)
 
 
@@ -233,8 +243,8 @@ async def job_events(container: BackendServices = Depends(get_services)) -> Stre
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Vision Workbench API")
-    parser.add_argument("--host", default=services.settings.host)
-    parser.add_argument("--port", type=int, default=services.settings.port)
+    parser.add_argument("--host", default=settings.host)
+    parser.add_argument("--port", type=int, default=settings.port)
     return parser.parse_args()
 
 

@@ -40,6 +40,7 @@ class Settings(BaseSettings):
 
     home: Path = Field(default_factory=default_state_dir)
     data_root: Path | None = None
+    content_fingerprints: bool = False
     model_root: Path | None = None
     inference_root: Path | None = None
 

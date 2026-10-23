@@ -1,12 +1,20 @@
 import type {
   CreateJobInput,
   DatasetImportInput,
+  DatasetMetadata,
+  LogicalDatasetInput,
+  LogicalDatasetView,
+  LogicalRevision,
   DatasetSummary,
   DirectoryListing,
   EngineHandshake,
   JobView,
   Overview,
   SampleView,
+  TrainingTask,
+  TrainingTaskInput,
+  TrainingOptions,
+  TrainingArtifact,
 } from "../types";
 
 export interface EngineConnection {
@@ -27,6 +35,20 @@ export interface EngineClient {
   directories(path?: string): Promise<DirectoryListing>;
   importDataset(input: DatasetImportInput): Promise<DatasetSummary>;
   removeDataset(id: string): Promise<{ removed: boolean }>;
+  updateDataset(id: string, input: DatasetMetadata): Promise<DatasetSummary>;
+  refreshDataset(id: string): Promise<DatasetSummary>;
+  checkDatasetImages(id: string): Promise<DatasetSummary>;
+  logicalDatasets(): Promise<LogicalDatasetView[]>;
+  createLogicalDataset(input: LogicalDatasetInput): Promise<LogicalDatasetView>;
+  logicalRevisions(id: string): Promise<LogicalRevision[]>;
+  publishLogicalRevision(id: string, input: LogicalDatasetInput): Promise<LogicalRevision>;
+  trainingTasks(): Promise<TrainingTask[]>;
+  trainingOptions(): Promise<TrainingOptions>;
+  createTrainingTask(input: TrainingTaskInput): Promise<TrainingTask>;
+  cancelTrainingTask(id: string): Promise<TrainingTask>;
+  trainingLogs(id: string): Promise<{ lines: string[] }>;
+  trainingArtifacts(id: string): Promise<TrainingArtifact[]>;
+  trainingMetrics(id: string): Promise<{ rows: number; series: Record<string, (number | string | null)[]> }>;
   sample(datasetId: string, index: number): Promise<SampleView>;
   createJob(input: CreateJobInput): Promise<JobView>;
   cancelJob(id: string): Promise<JobView>;
@@ -71,14 +93,75 @@ export class HttpEngineClient implements EngineClient {
   }
 
   importDataset(input: DatasetImportInput): Promise<DatasetSummary> {
-    return this.request<DatasetSummary>("/api/datasets/import", {
+    return this.request<DatasetSummary>("/api/v2/datasets", {
       method: "POST",
       body: JSON.stringify(input),
     });
   }
 
   removeDataset(id: string): Promise<{ removed: boolean }> {
-    return this.request<{ removed: boolean }>(`/api/datasets/${id}`, { method: "DELETE" });
+    return this.request<{ removed: boolean }>(`/api/v2/datasets/${id}`, { method: "DELETE" });
+  }
+
+  updateDataset(id: string, input: DatasetMetadata): Promise<DatasetSummary> {
+    return this.request<DatasetSummary>(`/api/v2/datasets/${id}`, {
+      method: "PUT", body: JSON.stringify(input),
+    });
+  }
+
+  refreshDataset(id: string): Promise<DatasetSummary> {
+    return this.request<DatasetSummary>(`/api/v2/datasets/${id}/refresh`, { method: "POST" });
+  }
+
+  checkDatasetImages(id: string): Promise<DatasetSummary> {
+    return this.request<DatasetSummary>(`/api/v2/datasets/${id}/check-images`, { method: "POST" });
+  }
+
+  logicalDatasets(): Promise<LogicalDatasetView[]> {
+    return this.request("/api/v2/logical-datasets");
+  }
+
+  createLogicalDataset(input: LogicalDatasetInput): Promise<LogicalDatasetView> {
+    return this.request("/api/v2/logical-datasets", { method: "POST", body: JSON.stringify(input) });
+  }
+
+  logicalRevisions(id: string): Promise<LogicalRevision[]> {
+    return this.request(`/api/v2/logical-datasets/${id}/revisions`);
+  }
+
+  publishLogicalRevision(id: string, input: LogicalDatasetInput): Promise<LogicalRevision> {
+    const { name: _name, version: _version, ...revision } = input;
+    return this.request(`/api/v2/logical-datasets/${id}/revisions`, {
+      method: "POST", body: JSON.stringify(revision),
+    });
+  }
+
+  trainingTasks(): Promise<TrainingTask[]> {
+    return this.request("/api/v2/training/tasks");
+  }
+
+  trainingOptions(): Promise<TrainingOptions> {
+    return this.request("/api/v2/training/tasks/options");
+  }
+
+  createTrainingTask(input: TrainingTaskInput): Promise<TrainingTask> {
+    return this.request("/api/v2/training/tasks", { method: "POST", body: JSON.stringify(input) });
+  }
+
+  cancelTrainingTask(id: string): Promise<TrainingTask> {
+    return this.request(`/api/v2/training/tasks/${id}/cancel`, { method: "POST" });
+  }
+
+  trainingLogs(id: string): Promise<{ lines: string[] }> {
+    return this.request(`/api/v2/training/tasks/${id}/logs?tail=200`);
+  }
+
+  trainingArtifacts(id: string): Promise<TrainingArtifact[]> {
+    return this.request(`/api/v2/training/tasks/${id}/artifacts`);
+  }
+
+  trainingMetrics(id: string): Promise<{ rows: number; series: Record<string, (number | string | null)[]> }> {
+    return this.request(`/api/v2/training/tasks/${id}/metrics`);
   }
 
   sample(datasetId: string, index: number): Promise<SampleView> {
@@ -129,9 +212,14 @@ export class HttpEngineClient implements EngineClient {
     if (normalized.token) headers.set("Authorization", `Bearer ${normalized.token}`);
     const response = await window.fetch(`${normalized.baseUrl}${path}`, { ...init, headers });
     if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as { detail?: string } | null;
-      if (response.status === 401) throw new Error(body?.detail ?? "Token 无效或未配置");
-      throw new Error(body?.detail ?? `请求失败 (${response.status})`);
+      const body = (await response.json().catch(() => null)) as {
+        detail?: string | { loc?: (string | number)[]; msg: string }[];
+      } | null;
+      const detail = Array.isArray(body?.detail)
+        ? body.detail.map((issue) => `${issue.loc?.slice(1).join(".") ?? ""}：${issue.msg}`).join("；")
+        : body?.detail;
+      if (response.status === 401) throw new Error(detail ?? "Token 无效或未配置");
+      throw new Error(detail ?? `请求失败 (${response.status})`);
     }
     return response;
   }

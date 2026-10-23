@@ -23,6 +23,9 @@ class TrainingApplicationService:
     def stop(self) -> None:
         self.scheduler.stop()
 
+    def options(self):
+        return {"models": self.tasks.model_choices(), "resources": self.scheduler.snapshot()}
+
     def submit(self, request: TrainingTaskCreate):
         task = self.tasks.create(request)
         self.scheduler.notify()
@@ -39,6 +42,9 @@ class TrainingApplicationService:
 
     def events(self):
         return self.tasks.events()
+
+    def input_file(self, task_id: str, name: str):
+        return self.tasks.input_file(task_id, name)
 
     def args(self, task_id: str):
         return self.results.args(task_id)

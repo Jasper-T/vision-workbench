@@ -1,16 +1,29 @@
+import importlib.metadata
+
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.vision_workbench import main
+from backend.vision_workbench.api.dependencies import get_services
 from backend.vision_workbench.main import app
+from backend.vision_workbench.toolkit import Settings, build_services
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def isolated_services(tmp_path, monkeypatch):
+    services = build_services(Settings(_env_file=None, home=tmp_path / "state"))
+    monkeypatch.setitem(app.dependency_overrides, get_services, lambda: services)
+    yield
+    services.stop()
 
 
 def test_health_reports_dsetkit() -> None:
     response = client.get("/api/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["dsetkit_version"] == "0.5.0"
+    assert response.json()["dsetkit_version"] == importlib.metadata.version("dsetkit")
     assert response.json()["api_version"] == "v1"
 
 
@@ -49,11 +62,11 @@ def test_cors_allows_authorization_header() -> None:
     assert "authorization" in response.headers["access-control-allow-headers"].lower()
 
 
-def test_overview_has_safe_demo_when_registry_is_empty() -> None:
+def test_overview_has_empty_dataset_list_when_registry_is_empty() -> None:
     response = client.get("/api/overview")
     assert response.status_code == 200
     body = response.json()
-    assert body["datasets"]
+    assert body["datasets"] == []
     assert body["engine"]["status"] == "connected"
 
 

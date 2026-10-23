@@ -4,6 +4,7 @@ import type { DatasetSummary } from "../types";
 
 const ANNOTATION_LABELS = {
   annotated: "已标注",
+  partially_annotated: "部分标注",
   unannotated: "未标注",
 } as const;
 
@@ -25,7 +26,7 @@ export function DatasetBrowser({ datasets, selectedId, onSelect, onImport }: Dat
   const visibleDatasets = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase();
     return normalized
-      ? datasets.filter((dataset) => dataset.name.toLocaleLowerCase().includes(normalized))
+      ? datasets.filter((dataset) => [dataset.name, dataset.version, ...dataset.tags].join(" ").toLocaleLowerCase().includes(normalized))
       : datasets;
   }, [datasets, query]);
 
@@ -53,12 +54,14 @@ export function DatasetBrowser({ datasets, selectedId, onSelect, onImport }: Dat
               {dataset.is_demo ? <Database size={20} /> : <Folder size={20} />}
             </span>
             <span className="dataset-row-copy">
-              <strong>{dataset.name}</strong>
+              <strong>{dataset.name} <em>{dataset.version}</em></strong>
               <small>
                 {ANNOTATION_LABELS[dataset.annotation_status]}
                 {dataset.sample_composition ? ` · ${COMPOSITION_LABELS[dataset.sample_composition]}` : ""}
                 {` · ${dataset.image_count.toLocaleString()} 张图片`}
               </small>
+              {dataset.is_native_split ? <small>train:{dataset.split_counts.train} · val:{dataset.split_counts.val} · test:{dataset.split_counts.test}</small> : null}
+              <small>{({ draft: "草稿", available: "可用", archived: "已归档" })[dataset.usage_status]} · {dataset.path_status === "accessible" ? "路径可访问" : "路径异常"}</small>
             </span>
             <MoreVertical size={17} className="dataset-menu-icon" />
           </button>

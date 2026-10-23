@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -9,8 +10,14 @@ from threading import RLock
 
 import yaml
 
-from .dataset_combinations import DatasetCombinationService
-from .domain.training.models import TrainingTaskCreate, TrainingTaskRecord
+from .domain.logical_datasets.models import LogicalDatasetRevisionRecord
+from .domain.partitions import class_schemas_compatible, combine_partitions
+from .domain.training.models import (
+    TrainingDatasetSource,
+    TrainingParameterValues,
+    TrainingTaskCreate,
+    TrainingTaskRecord,
+)
 from .infrastructure.filesystem.workspace import (
     BackendWorkspace,
     atomic_write_json,
@@ -18,67 +25,121 @@ from .infrastructure.filesystem.workspace import (
     read_json,
     safe_resource_name,
 )
+from .infrastructure.model_files import model_choices
+from .logical_datasets import LogicalDatasetService
 
 
 class TrainingTaskService:
     def __init__(
         self,
         workspace: BackendWorkspace,
-        combinations: DatasetCombinationService,
+        logical_datasets: LogicalDatasetService,
     ) -> None:
         self.workspace = workspace
-        self.combinations = combinations
+        self.logical_datasets = logical_datasets
         self._lock = RLock()
         self._subscribers: dict[asyncio.Queue[str], asyncio.AbstractEventLoop] = {}
 
+    def model_choices(self) -> list[dict[str, str]]:
+        return model_choices(self.workspace.settings)
+
     def create(self, request: TrainingTaskCreate) -> TrainingTaskRecord:
         self._validate_parameters(request.parameters)
-        task_id = f"task_{uuid.uuid4().hex[:12]}"
+        revisions = [self.logical_datasets.find_revision(revision_id) for revision_id in request.logical_revision_ids]
+        classes = revisions[0].classes
+        if any(name is None for name in classes) or revisions[0].class_ids != list(range(len(classes))):
+            raise ValueError("训练需要连续类别 ID 和完整类别名称，请先转换数据集")
+        if not classes:
+            raise ValueError("虚拟数据集版本没有类别")
+        members = []
+        sources = []
+        for revision in revisions:
+            self.logical_datasets.verify_revision(revision)
+            if not class_schemas_compatible(classes, revision.classes):
+                raise ValueError("所选虚拟数据集的类别 ID、名称或顺序不一致")
+            logical = self.logical_datasets.get(revision.combination_id)
+            sources.append(
+                TrainingDatasetSource(
+                    logical_dataset_id=logical.id,
+                    name=logical.display_name,
+                    version=logical.version,
+                    revision_id=revision.id,
+                    revision_number=revision.revision_number,
+                    snapshot_ids=revision.snapshot_ids,
+                )
+            )
+            members.append(
+                {name: self.logical_datasets.member_paths(revision, name) for name in ("train", "val", "test")}
+            )
+        partitions = combine_partitions(members)
+        if not partitions["train"] or not partitions["val"]:
+            raise ValueError("合并后的训练集和验证集必须非空")
+        all_paths = sorted({path for values in partitions.values() for path in values}, key=str)
+        counts = {"all": len(all_paths), **{name: len(values) for name, values in partitions.items()}}
+        task_id = f"task_{uuid.uuid4().hex}"
         folder_name = f"{safe_resource_name(request.name, 'train')}--{task_id[-8:]}"
         task_dir = self.workspace.task_dir("train", folder_name)
-        input_dir = task_dir / "input"
-
-        revision = self.combinations.find_revision(request.combination_revision_id)
-
-        generated_files: dict[str, str | None] = {"train": None, "val": None, "test": None}
-        for split_name in ("train", "val", "test"):
-            values = self.combinations.member_paths(revision, split_name)
-            if not values:
-                continue
-            target = input_dir / f"{split_name}.txt"
-            atomic_write_text(target, "".join(f"{path}\n" for path in values))
-            generated_files[split_name] = str(target.resolve())
-
-        data_yaml = {
-            "train": generated_files["train"],
-            "val": generated_files["val"],
-            "names": {index: name for index, name in enumerate(revision.classes)},
-        }
-        if generated_files["test"]:
-            data_yaml["test"] = generated_files["test"]
-        atomic_write_text(
-            input_dir / "data.yaml",
-            yaml.safe_dump(data_yaml, allow_unicode=True, sort_keys=False),
-        )
-        atomic_write_json(
-            input_dir / "combination-revision.json",
-            revision.model_dump(mode="json"),
-        )
-
+        staging = self.workspace.temp / task_id
+        input_dir = staging / "input"
         task = TrainingTaskRecord(
             id=task_id,
             name=request.name,
             folder_name=folder_name,
-            combination_id=revision.combination_id,
-            combination_revision_id=revision.id,
-            dataset_ids=revision.dataset_ids,
+            logical_dataset_ids=list(dict.fromkeys(source.logical_dataset_id for source in sources)),
+            logical_revision_ids=request.logical_revision_ids,
+            data_sources=sources,
+            dataset_ids=list(dict.fromkeys(dataset for revision in revisions for dataset in revision.dataset_ids)),
+            classes=classes,
+            input_counts=counts,
             model_id=request.model_id,
             parameters=request.parameters,
             resource_request=request.resource_request,
         )
-        atomic_write_json(task_dir / "task.json", task.model_dump(mode="json"))
+        try:
+            for name, values in {"all": all_paths, **partitions}.items():
+                atomic_write_text(input_dir / f"{name}.txt", "".join(f"{path}\n" for path in values))
+            config = {
+                "train": str(task_dir / "input" / "train.txt"),
+                "val": str(task_dir / "input" / "val.txt"),
+                "names": dict(enumerate(classes)),
+            }
+            if partitions["test"]:
+                config["test"] = str(task_dir / "input" / "test.txt")
+            atomic_write_text(input_dir / "data.yaml", yaml.safe_dump(config, allow_unicode=True, sort_keys=False))
+            atomic_write_json(
+                input_dir / "data-sources.json",
+                {
+                    "datasets": [
+                        {**source.model_dump(mode="json"), "revision": revision.model_dump(mode="json")}
+                        for source, revision in zip(sources, revisions)
+                    ],
+                    "classes": classes,
+                    "counts": counts,
+                },
+            )
+            atomic_write_json(staging / "task.json", task.model_dump(mode="json"))
+            staging.replace(task_dir)
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
         self._publish(task)
         return task
+
+    def verify_sources(self, task: TrainingTaskRecord) -> None:
+        # Read the task's frozen selections, never a logical dataset's latest revision.
+        provenance = read_json(self.task_dir(task) / "input" / "data-sources.json")
+        revisions = [
+            LogicalDatasetRevisionRecord.model_validate(source["revision"]) for source in provenance["datasets"]
+        ]
+        if [revision.id for revision in revisions] != task.logical_revision_ids:
+            raise ValueError("训练输入来源与任务记录不一致")
+        for revision in revisions:
+            self.logical_datasets.verify_revision(revision)
+
+    def input_file(self, task_id: str, name: str) -> Path:
+        if name not in {"all.txt", "train.txt", "val.txt", "test.txt", "data.yaml", "data-sources.json"}:
+            raise FileNotFoundError("任务输入文件不存在")
+        return self.task_dir(self.get(task_id)) / "input" / name
 
     def list(self) -> list[TrainingTaskRecord]:
         tasks: list[TrainingTaskRecord] = []
@@ -140,6 +201,7 @@ class TrainingTaskService:
 
     @staticmethod
     def _validate_parameters(parameters: dict) -> None:
+        TrainingParameterValues.model_validate(parameters)
         allowed = {
             "epochs",
             "batch",
